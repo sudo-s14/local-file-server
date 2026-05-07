@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>File Server</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: #f5f5f7;
+    color: #1d1d1f;
+  }
+  header {
+    background: #1d1d1f;
+    color: white;
+    padding: 16px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .container { max-width: 960px; margin: 0 auto; padding: 24px; }
+  .breadcrumb {
+    background: white;
+    padding: 12px 16px;
+    border-radius: 10px;
+    margin-bottom: 16px;
+    font-size: 14px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .breadcrumb a {
+    color: #0071e3;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .breadcrumb a:hover { text-decoration: underline; }
+  .breadcrumb .sep { color: #86868b; }
+  .upload-bar {
+    background: white;
+    padding: 16px;
+    border-radius: 10px;
+    margin-bottom: 16px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .btn {
+    background: #0071e3;
+    color: white;
+    border: none;
+    padding: 8px 16px;
+    border-radius: 8px;
+    font-size: 14px;
+    cursor: pointer;
+    font-weight: 500;
+  }
+  .btn:hover { background: #0077ed; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  #upload-status { font-size: 13px; color: #86868b; }
+  .listing {
+    background: white;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 1fr 120px 180px 40px;
+    padding: 12px 16px;
+    border-bottom: 1px solid #f0f0f0;
+    align-items: center;
+    font-size: 14px;
+    gap: 12px;
+  }
+  .row:last-child { border-bottom: none; }
+  .row.header {
+    background: #fafafa;
+    font-weight: 600;
+    color: #86868b;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .row.item { cursor: pointer; }
+  .row.item:hover { background: #fafafa; }
+  .name { display: flex; align-items: center; gap: 10px; overflow: hidden; }
+  .name span.text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .icon { width: 20px; text-align: center; flex-shrink: 0; }
+  .size, .modified { color: #86868b; font-size: 13px; }
+  .empty {
+    padding: 40px;
+    text-align: center;
+    color: #86868b;
+  }
+  .row .action {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: 16px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    color: #0071e3;
+  }
+  .row .action:hover { background: #eef4ff; }
+  @media (max-width: 640px) {
+    .row { grid-template-columns: 1fr 80px 40px; }
+    .modified { display: none; }
+    .container { padding: 12px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>📂 File Server</h1>
+</header>
+<div class="container">
+  <div class="breadcrumb" id="breadcrumb"></div>
+  <div class="upload-bar">
+    <input type="file" id="file-input" multiple style="display:none" />
+    <button class="btn" id="upload-btn">Upload files</button>
+    <button class="btn" id="zip-btn" style="background:#555;">Download folder as zip</button>
+    <span id="upload-status"></span>
+  </div>
+  <div class="listing" id="listing"></div>
+</div>
+
+<script>
+let currentPath = "";
+
+function formatSize(bytes) {
+  if (bytes === 0) return "—";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  let n = bytes;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return n.toFixed(n < 10 && i > 0 ? 1 : 0) + " " + units[i];
+}
+
+function formatDate(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  return d.toLocaleDateString() + " " + d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+}
+
+function iconFor(entry) {
+  if (entry.is_dir) return "📁";
+  const ext = entry.name.split(".").pop().toLowerCase();
+  if (["jpg","jpeg","png","gif","webp","svg","heic"].includes(ext)) return "🖼️";
+  if (["mp4","mov","avi","mkv","webm"].includes(ext)) return "🎬";
+  if (["mp3","wav","flac","m4a","aac"].includes(ext)) return "🎵";
+  if (["pdf"].includes(ext)) return "📕";
+  if (["zip","tar","gz","rar","7z"].includes(ext)) return "🗜️";
+  if (["txt","md","json","xml","yml","yaml"].includes(ext)) return "📄";
+  if (["js","ts","py","rs","go","java","c","cpp","html","css"].includes(ext)) return "📝";
+  return "📄";
+}
+
+async function load(path) {
+  currentPath = path;
+  const res = await fetch("/api/list?path=" + encodeURIComponent(path));
+  if (!res.ok) {
+    document.getElementById("listing").innerHTML =
+      '<div class="empty">Error loading directory</div>';
+    return;
+  }
+  const data = await res.json();
+  renderBreadcrumb(data.path);
+  renderListing(data.entries);
+}
+
+function renderBreadcrumb(path) {
+  const el = document.getElementById("breadcrumb");
+  const parts = path ? path.split("/").filter(Boolean) : [];
+  let html = '<a data-path="">🏠 Home</a>';
+  let acc = "";
+  for (const p of parts) {
+    acc = acc ? acc + "/" + p : p;
+    html += '<span class="sep">/</span><a data-path="' +
+      acc.replace(/"/g, "&quot;") + '">' + escapeHtml(p) + '</a>';
+  }
+  el.innerHTML = html;
+  el.querySelectorAll("a").forEach(a => {
+    a.addEventListener("click", () => load(a.dataset.path));
+  });
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c => ({
+    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+  }[c]));
+}
+
+function renderListing(entries) {
+  const el = document.getElementById("listing");
+  if (entries.length === 0) {
+    el.innerHTML = '<div class="empty">This folder is empty</div>';
+    return;
+  }
+  let html = '<div class="row header"><div>Name</div><div class="size">Size</div><div class="modified">Modified</div><div></div></div>';
+  for (const e of entries) {
+    html += '<div class="row item" data-name="' + escapeHtml(e.name) +
+      '" data-dir="' + e.is_dir + '">' +
+      '<div class="name"><span class="icon">' + iconFor(e) + '</span>' +
+      '<span class="text">' + escapeHtml(e.name) + '</span></div>' +
+      '<div class="size">' + (e.is_dir ? "—" : formatSize(e.size)) + '</div>' +
+      '<div class="modified">' + formatDate(e.modified) + '</div>' +
+      '<button class="action" title="' + (e.is_dir ? "Download as zip" : "Download") + '">⬇</button>' +
+      '</div>';
+  }
+  el.innerHTML = html;
+  el.querySelectorAll(".row.item").forEach(row => {
+    const name = row.dataset.name;
+    const isDir = row.dataset.dir === "true";
+    const newPath = currentPath ? currentPath + "/" + name : name;
+    row.addEventListener("click", (ev) => {
+      if (ev.target.classList.contains("action")) return;
+      if (isDir) {
+        load(newPath);
+      } else {
+        window.location.href = "/api/download?path=" + encodeURIComponent(newPath);
+      }
+    });
+    row.querySelector(".action").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const url = isDir
+        ? "/api/download-zip?path=" + encodeURIComponent(newPath)
+        : "/api/download?path=" + encodeURIComponent(newPath);
+      window.location.href = url;
+    });
+  });
+}
+
+document.getElementById("upload-btn").addEventListener("click", () => {
+  document.getElementById("file-input").click();
+});
+
+document.getElementById("zip-btn").addEventListener("click", () => {
+  window.location.href = "/api/download-zip?path=" + encodeURIComponent(currentPath);
+});
+
+document.getElementById("file-input").addEventListener("change", async (e) => {
+  const files = e.target.files;
+  if (!files.length) return;
+  const status = document.getElementById("upload-status");
+  const btn = document.getElementById("upload-btn");
+  btn.disabled = true;
+  status.textContent = "Uploading " + files.length + " file(s)…";
+
+  const fd = new FormData();
+  for (const f of files) fd.append("file", f);
+
+  try {
+    const res = await fetch("/api/upload?path=" + encodeURIComponent(currentPath), {
+      method: "POST",
+      body: fd,
+    });
+    if (res.ok) {
+      status.textContent = "✓ Uploaded";
+      await load(currentPath);
+    } else {
+      status.textContent = "✗ Upload failed";
+    }
+  } catch (err) {
+    status.textContent = "✗ " + err.message;
+  } finally {
+    btn.disabled = false;
+    e.target.value = "";
+    setTimeout(() => status.textContent = "", 3000);
+  }
+});
+
+load("");
+</script>
+</body>
+</html>
